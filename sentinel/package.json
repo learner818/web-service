@@ -1,0 +1,1 @@
+{"name": "noah-komuta-sentinel", "version": "1.0.0", "private": true, "type": "module", "description": "Backup sentinel on Komuta Free: watches Cloady main sentinel + Enzonic", "engines": {"node": ">=18"}, "scripts": {"start": "node server.js"}}
