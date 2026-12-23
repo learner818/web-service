@@ -1,14 +1,10 @@
-FROM node:22-alpine AS build
+FROM node:22-alpine
 WORKDIR /app
 COPY package.json server.js ./
-FROM gcr.io/distroless/nodejs22-debian12
-WORKDIR /app
-COPY --from=build /app ./
+RUN rm -rf /usr/local/lib/node_modules/npm /usr/local/bin/npm /usr/local/bin/npx
 ENV PORT=3000
 EXPOSE 3000
-CMD ["server.js"]
-
-
+CMD ["node", "server.js"]
 
 
 
