@@ -2,9 +2,16 @@
 import { createServer } from "node:http";
 import { Resolver } from "node:dns/promises";
 import https from "node:https";
-const ROLE = process.env.SENTINEL_ROLE || "railway";
+function detectRole(host=""){
+  if (process.env.SENTINEL_ROLE) return process.env.SENTINEL_ROLE;
+  if (host.includes("hostless")) return "hostless";
+  if (host.includes("komuta")) return "komuta";
+  if (host.includes("railway")) return "railway";
+  return "railway";
+}
+let ROLE = detectRole(process.env.HOSTNAME||"");
 const PORT = Number(process.env.PORT || 8080);
-const INTERVAL_MS = 60 * 60 * 1000;
+const INTERVAL_MS = ROLE==="railway" ? 60*60*1000 : ROLE==="komuta" ? 30*60*1000 : 15*60*1000;
 const U = {
   cloady: "https://noah-sentinel-zip-pbz3c0xe-workspace-c58pxc.cloady.io/health",
   hostless: "https://noah-sentinel.hostless.app/health",
@@ -19,10 +26,19 @@ const U = {
   dohMx: "https://dns.google/resolve?name=noahmail.us.ci&type=MX",
 };
 const JOBS = {
+  cloady:   { title: "Cloady 主哨兵", job: "主哨兵：盯 Enzonic 节点服务 + Hostless/velixir 备份哨兵", targets: [["enzonic","Enzonic 节点服务"],["hostless","Hostless 哨兵"],["velixir","velixir 哨兵"]] },
+  hostless: { title: "Hostless 保活总管", job: "always-on 保活总管：每15分钟唤醒休眠型哨兵（Javer/Komuta/velixir/Ample）+ 盯 Cloady 主哨兵", targets: [["cloady","Cloady 主哨兵"],["javer","Javer 哨兵(唤醒)"],["komuta","Komuta 哨兵(唤醒)"],["velixir","velixir 哨兵(唤醒)"],["ample","Ample 哨兵"]] },
+  ample:    { title: "Ample 状态聚合", job: "状态聚合岗：汇总全部哨兵健康，一眼看全队", targets: [["cloady","Cloady"],["hostless","Hostless"],["omega","Omeganodes"],["komuta","Komuta"],["javer","Javer"],["velixir","velixir"]] },
+  omega:    { title: "Omeganodes 欧洲视角", job: "欧洲视角岗：从德国看 Enzonic/GLaDOS/GitHub 节点池仓库可用性", targets: [["enzonic","Enzonic"],["glados","GLaDOS"],["ghpool","VPN Gate 池仓库"]] },
+  komuta:   { title: "Komuta 低频备用", job: "低频备用岗：睡醒补查 GLaDOS/Enzonic，不烧赠金", targets: [["glados","GLaDOS"],["enzonic","Enzonic"]] },
+  javer:    { title: "Javer 亚太视角", job: "亚太视角岗：从东京看 Enzonic + noahmail.us.ci 邮件 MX 解析 + velixir", targets: [["enzonic","Enzonic"],["dohMx","noahmail MX 解析"],["velixir","velixir 哨兵"]] },
+  velixir:  { title: "velixir 订阅源岗", job: "订阅源岗：盯 VPN Gate 节点池仓库新鲜度 + Cloady/Enzonic", targets: [["ghpool","VPN Gate 池仓库"],["cloady","Cloady 主哨兵"],["enzonic","Enzonic"]] },
+  gregale:  { title: "Gregale 第三哨兵", job: "第三哨兵：盯 Cloady 主哨兵 + Hostless 保活总管", targets: [["cloady","Cloady 主哨兵"],["hostless","Hostless 哨兵"]] },
   railway:  { title: "Railway 聚合备份", job: "聚合备份岗：汇总全部哨兵健康", targets: [["cloady","Cloady"],["hostless","Hostless"],["ample","Ample"],["velixir","velixir"]] },
 };
-const cfg = JOBS[ROLE] || JOBS.railway;
-const TARGETS = cfg.targets.map(([id,name]) => ({ id, name, url: U[id] }));
+let cfg = JOBS[ROLE] || JOBS.railway;
+let TARGETS = cfg.targets.map(([id,name]) => ({ id, name, url: U[id] }));
+function resolveRole(host){ const r=detectRole(host||""); if(r!==ROLE){ ROLE=r; cfg=JOBS[ROLE]||JOBS.railway; TARGETS=cfg.targets.map(([id,name])=>({id,name,url:U[id]})); runChecks(); } }
 let cache = { lastRunAt: null, checks: {} };
 async function fetchViaPublicDns(url) {
   const u = new URL(url); const resolver = new Resolver();
@@ -58,6 +74,7 @@ async function runChecks() {
 }
 runChecks(); setInterval(runChecks, INTERVAL_MS).unref?.();
 createServer(async (req, res) => {
+  resolveRole(req.headers.host);
   const url = new URL(req.url, "http://localhost");
   if (url.pathname === "/health") { res.writeHead(200, {"content-type":"text/plain"}); return res.end("ok"); }
   if (url.searchParams.has("refresh")) await runChecks();
